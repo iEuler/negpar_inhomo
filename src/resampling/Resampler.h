@@ -15,6 +15,7 @@ struct FourierResamplerConfig {
 	bool useApproximation{true};
 	bool weightedCoupling{false};
 	size_t maxSamplingAttempts{1'000'000};
+	double outputParticleWeight{0}; // zero keeps the input weight
 };
 
 class FourierResampler {
@@ -32,6 +33,7 @@ class FourierResampler {
 	NeParticleGroup particlesValue;
 	double neff;
 	double fullNeff;
+	double outputWeight;
 	size_t nfreq;
 	bool useApproximation;
 	bool weightedCoupling;

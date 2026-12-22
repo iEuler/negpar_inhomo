@@ -103,9 +103,8 @@ void SimulationSteps::advanceHdp(std::vector<NeParticleGroup>& sX) {
 	if (para.collisionType == CollisionType::Coulomb) {
 		ParticleResampling(grid, para, state).resample(sX);
 	}
-	state.t1Resampling = clock();
-
 	ParticleResampling(grid, para, state).synchronizeCoarse(sX);
+	state.t1Resampling = clock();
 
 	// cout << "Np = " << Diagnostics::particleCount(S_x, grid.nx, 'p')
 	//      << "; Nn = " << Diagnostics::particleCount(S_x, grid.nx, 'n')
@@ -119,10 +118,27 @@ void SimulationSteps::advancePic(std::vector<NeParticleGroup>& sX) {
 	auto& state = stateRef;
 	state.t0Collision = clock();
 
-	for (int kx = 0; kx < grid.nx; kx++) {
-		auto& sf = sX[kx].list(ParticleKind::Full);
-		CollisionOperator(para, state.random)
-			.collideHomogeneous(sf, sX[kx].size(ParticleKind::Full));
+	if (para.collisionType == CollisionType::Coulomb) {
+		for (auto& cell : sX)
+			CollisionOperator(para, state.random).collideHomogeneous(
+				cell.list(ParticleKind::Full), cell.size(ParticleKind::Full));
+	}
+	if (para.collisionType == CollisionType::BGK ||
+		(para.collisionType == CollisionType::Coulomb && para.coulombBgkHybrid)) {
+		// PIC has no auxiliary M. Relax toward the cell's own full moments.
+		for (auto& cell : sX) {
+			cell.computeMoments();
+			const auto& m = cell.fullMoments;
+			if (m.m0 < 2) continue;
+			cell.u1M = m.m11/m.m0;
+			cell.u2M = m.m12/m.m0;
+			cell.u3M = m.m13/m.m0;
+			const double variance = m.m2/m.m0 - cell.u1M*cell.u1M -
+				cell.u2M*cell.u2M - cell.u3M*cell.u3M;
+			if (variance <= 0) continue;
+			cell.tprtM = variance/3;
+			NegativeParticleCollisions(grid,para,state.random).collideBgkHomogeneous(cell);
+		}
 	}
 
 	state.t1Collision = clock();

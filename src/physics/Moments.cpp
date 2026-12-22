@@ -353,9 +353,10 @@ MomentOperations::momentChange(const NeParticleGroup* groups,
 				WeightedHdpCoupling::momentumFlux(groups[cell], grid);
 			energyFlux[cell] =
 				WeightedHdpCoupling::energyFlux(groups[cell], grid);
-			rho[cell] = WeightedHdpCoupling::density(groups[cell], grid);
+			rho[cell] = WeightedHdpCoupling::density(groups[cell], grid) - groups[cell].rhoM;
 			momentum[cell] =
-				WeightedHdpCoupling::momentumX(groups[cell], grid);
+				WeightedHdpCoupling::momentumX(groups[cell], grid) -
+				groups[cell].rhoM * groups[cell].u1M;
 		} else {
 			rhoFlux[cell] = effectiveParticles / dx *
 							(groups[cell].positiveMoments.m11 -

@@ -57,15 +57,41 @@ double blend(const NeParticleGroup& group, const NumericGridClass& grid,
 		   weight * fullValue(group, grid);
 }
 
+// Draft (15),(17),(20). The plug-in variance of a weighted sum
+// is w^2 times the centered sum of squares, separately for each sign.
+template<class Observable, class Signed, class Full>
+double flux(const NeParticleGroup& cell, const NumericGridClass& grid,
+			Observable phi, Signed signedFlux, Full fullFlux) {
+	auto spread = [&](ParticleKind kind) {
+		double mean=0, m2=0;
+		int n=0;
+		for (const auto& particle : cell.list(kind)) {
+			const double value = phi(particle.velocity());
+			const double delta = value-mean;
+			mean += delta/++n;
+			m2 += delta*(value-mean);
+		}
+		return m2;
+	};
+	const double vd = grid.neff*grid.neff *
+		(spread(ParticleKind::Positive)+spread(ParticleKind::Negative));
+	const double vs = grid.neffF*grid.neffF * spread(ParticleKind::Full);
+	if (!cell.size(ParticleKind::Full)) return signedFlux(cell,grid);
+	if (!(vd+vs > 0)) return blend(cell,grid,signedFlux,fullFlux);
+	const double w = vd/(vd+vs);
+	return (1-w)*signedFlux(cell,grid) + w*fullFlux(cell,grid);
+}
+
 double signedDensityFlux(const NeParticleGroup& group,
 						 const NumericGridClass& grid) {
 	return grid.neff / grid.dx *
 		   (group.positiveMoments.m11 - group.negativeMoments.m11);
 }
 
+// Draft (22): kinetic Euler already transports M. Blend only residual fluxes.
 double fullDensityFlux(const NeParticleGroup& group,
 					   const NumericGridClass& grid) {
-	return grid.neffF / grid.dx * group.fullMoments.m11;
+	return grid.neffF / grid.dx * group.fullMoments.m11 - group.rhoM * group.u1M;
 }
 
 double signedMomentumFlux(const NeParticleGroup& group,
@@ -76,7 +102,8 @@ double signedMomentumFlux(const NeParticleGroup& group,
 
 double fullMomentumFlux(const NeParticleGroup& group,
 						const NumericGridClass& grid) {
-	return grid.neffF / grid.dx * group.fullMoments.m21;
+	return grid.neffF / grid.dx * group.fullMoments.m21 -
+		   group.rhoM * (group.u1M * group.u1M + group.tprtM);
 }
 
 double signedEnergyFlux(const NeParticleGroup& group,
@@ -87,7 +114,10 @@ double signedEnergyFlux(const NeParticleGroup& group,
 
 double fullEnergyFlux(const NeParticleGroup& group,
 					  const NumericGridClass& grid) {
-	return 0.5 * grid.neffF / grid.dx * group.fullMoments.m31;
+	const double speed2 = group.u1M*group.u1M + group.u2M*group.u2M +
+						  group.u3M*group.u3M;
+	return 0.5 * (grid.neffF / grid.dx * group.fullMoments.m31 -
+				  group.rhoM * group.u1M * (speed2 + 5*group.tprtM));
 }
 
 } // namespace
@@ -124,17 +154,20 @@ double WeightedHdpCoupling::energy(const NeParticleGroup& group,
 
 double WeightedHdpCoupling::densityFlux(const NeParticleGroup& group,
 										const NumericGridClass& grid) {
-	return blend(group, grid, signedDensityFlux, fullDensityFlux);
+	return flux(group, grid, [](const auto& v){ return v[0]; },
+				signedDensityFlux, fullDensityFlux);
 }
 
 double WeightedHdpCoupling::momentumFlux(const NeParticleGroup& group,
 										 const NumericGridClass& grid) {
-	return blend(group, grid, signedMomentumFlux, fullMomentumFlux);
+	return flux(group, grid, [](const auto& v){ return v[0]*v[0]; },
+				signedMomentumFlux, fullMomentumFlux);
 }
 
 double WeightedHdpCoupling::energyFlux(const NeParticleGroup& group,
 									   const NumericGridClass& grid) {
-	return blend(group, grid, signedEnergyFlux, fullEnergyFlux);
+	return flux(group, grid, [](const auto& v){ return 0.5*v[0]*(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]); },
+				signedEnergyFlux, fullEnergyFlux);
 }
 
 } // namespace coulomb

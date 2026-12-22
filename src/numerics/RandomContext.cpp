@@ -10,7 +10,7 @@ RandomContext::RandomContext() {
 	instanceIdValue = nextId.fetch_add(1, std::memory_order_relaxed);
 }
 
-RandomContext::RandomContext(RandomContext&& other) noexcept : RandomContext() {
+RandomContext::RandomContext(RandomContext&& other) : RandomContext() {
 	seed = other.seed;
 	generation = other.generation;
 }

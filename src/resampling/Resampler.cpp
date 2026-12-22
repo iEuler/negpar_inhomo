@@ -28,7 +28,9 @@ using std::to_string;
 FourierResampler::FourierResampler(const NeParticleGroup& particles,
 								   FourierResamplerConfig config)
 	: particlesValue(particles), neff(config.effectiveParticleWeight),
-	  fullNeff(config.fullParticleWeight), nfreq(config.frequencyCount),
+	  fullNeff(config.fullParticleWeight),
+	  outputWeight(config.outputParticleWeight > 0 ? config.outputParticleWeight : neff),
+	  nfreq(config.frequencyCount),
 	  useApproximation(config.useApproximation),
 	  weightedCoupling(config.weightedCoupling),
 	  maxSamplingAttempts(config.maxSamplingAttempts) {
@@ -315,7 +317,7 @@ NeParticleGroup FourierResampler::resample(RandomContext& random) const {
 
 				double maxF = 1.5 * fcc;
 				int nIncell = RandomSampling(random).stochasticFloor(
-					maxF * dxaug * dxaug * dxaug / neff);
+					maxF * dxaug * dxaug * dxaug / outputWeight);
 
 				int kVirtual = 0;
 				NeParticleGroup sXInCell;
@@ -356,7 +358,7 @@ NeParticleGroup FourierResampler::resample(RandomContext& random) const {
 
 					// reset N_incell if maxF is changed
 					nIncell = RandomSampling(random).stochasticFloor(
-						maxF * dxaug * dxaug * dxaug / neff);
+						maxF * dxaug * dxaug * dxaug / outputWeight);
 					kVirtual++;
 				}
 

@@ -4,6 +4,7 @@
 #include <limits>
 #include <omp.h>
 #include <random>
+#include <unordered_map>
 #include <stdexcept>
 #include <string>
 
@@ -14,22 +15,32 @@ struct ThreadRandomState {
 	std::mt19937 engine;
 	std::uniform_real_distribution<> uniform{0, 1};
 	std::normal_distribution<> normal{0, 1};
-	std::uint64_t ownerId = 0;
+	std::weak_ptr<const int> lifetime;
 	std::uint32_t seed = 0;
 	std::uint32_t threadId = std::numeric_limits<std::uint32_t>::max();
 	std::uint64_t generation = 0;
 };
 
 ThreadRandomState& randomState(RandomContext& context) {
-	thread_local ThreadRandomState state;
+	// A different run on this thread must not rewind this context.
+	thread_local std::unordered_map<std::uint64_t,ThreadRandomState> streams;
+	auto it = streams.find(context.instanceId());
+	if (it == streams.end()) {
+		for (auto old = streams.begin(); old != streams.end();) {
+			if (old->second.lifetime.expired()) old = streams.erase(old);
+			else ++old;
+		}
+		it = streams.try_emplace(context.instanceId()).first;
+		it->second.lifetime = context.lifetime();
+	}
+	auto& state = it->second;
 	const auto threadId = static_cast<std::uint32_t>(omp_get_thread_num());
-	if (state.ownerId != context.instanceId() || state.seed != context.seed ||
-		state.generation != context.generation || state.threadId != threadId) {
+	if (state.seed != context.seed || state.generation != context.generation ||
+		state.threadId != threadId) {
 		std::seed_seq sequence{context.seed, threadId};
 		state.engine.seed(sequence);
 		state.uniform.reset();
 		state.normal.reset();
-		state.ownerId = context.instanceId();
 		state.seed = context.seed;
 		state.threadId = threadId;
 		state.generation = context.generation;

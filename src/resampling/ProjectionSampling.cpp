@@ -49,19 +49,12 @@ void sampleFromP3MCoeffVer3(NeParticleGroup& sX, double dt, double dx,
 	// - f_n)
 	sX.computeMoments();
 
-	// inner product with 1
-	double drho = sX.drhoG;
-	double coe0 = drho;
-	// inner product with (v_1 - u_1)
-	double dm1 = sX.dm1G; // inner product with v_1
-	double coe1 = dm1 - u1M * drho;
-	// inner product with ( |v - u|^2/T - d )
-	double dEnergy = sX.dEnergyG; // inner product with |v|^2
-	if (mode == ProjectionMode::MaxwellianOnly) {
-		drho = 0.0;
-		dm1 = 0.0;
-		dEnergy = 0.0;
-	}
+	const bool full = mode == ProjectionMode::FullMicroMacro;
+	const double drho = full ? sX.drhoG : 0.0;
+	const double dm1 = full ? sX.dm1G : 0.0;
+	const double dEnergy = full ? sX.dEnergyG : 0.0;
+	const double coe0 = drho;
+	const double coe1 = dm1 - u1M * drho;
 	double coe2 = 2. / tprtM * dEnergy - 2. * u1M / tprtM * dm1 +
 				  (u1M * u1M / tprtM - dimen) * drho;
 

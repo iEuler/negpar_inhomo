@@ -45,7 +45,11 @@ bool ParticleResampling::resampleHomogeneous(
 	resampling::FourierResamplerConfig config;
 	config.frequencyCount = static_cast<std::size_t>(para.nfreq);
 	config.useApproximation = true;
-	config.fullParticleWeight = gridRef.neffF;
+	const double inputWeight = previousSignedWeight > 0 ? previousSignedWeight : gridRef.neff;
+	const bool changingWeight = inputWeight != gridRef.neff;
+	config.effectiveParticleWeight = inputWeight;
+	config.outputParticleWeight = gridRef.neff;
+	config.fullParticleWeight = previousFullWeight > 0 ? previousFullWeight : gridRef.neffF;
 	config.weightedCoupling = para.weightedFourierResampling;
 	const auto resampleSigned = [&](const NeParticleGroup& source) {
 		if (source.size(ParticleKind::Positive) == 0 &&
@@ -55,6 +59,12 @@ bool ParticleResampling::resampleHomogeneous(
 			empty.clear(ParticleKind::Negative);
 			empty.clear(ParticleKind::Full);
 			return empty;
+		}
+		// Fourier coefficients are cell masses, including the analytic M.
+		if (config.weightedCoupling) {
+			auto cell = source;
+			cell.rhoM *= gridRef.dx;
+			return resampling::FourierResampler(cell, config).resample(state.random);
 		}
 		return resampling::FourierResampler(source, config).resample(
 			state.random);
@@ -68,19 +78,19 @@ bool ParticleResampling::resampleHomogeneous(
 		auto target = source;
 		target.computeMoments();
 		ParticleConservation{}.enforce(
-			gridRef.neff *
+			inputWeight *
 				(target.positiveMoments.m0 - target.negativeMoments.m0),
-			gridRef.neff *
+			inputWeight *
 				(target.positiveMoments.m11 - target.negativeMoments.m11),
-			gridRef.neff *
+			inputWeight *
 				(target.positiveMoments.m12 - target.negativeMoments.m12),
-			gridRef.neff *
+			inputWeight *
 				(target.positiveMoments.m13 - target.negativeMoments.m13),
-			gridRef.neff *
+			inputWeight *
 				(target.positiveMoments.m21 - target.negativeMoments.m21),
-			gridRef.neff *
+			inputWeight *
 				(target.positiveMoments.m22 - target.negativeMoments.m22),
-			gridRef.neff *
+			inputWeight *
 				(target.positiveMoments.m23 - target.negativeMoments.m23),
 			reconstructed, gridRef.neff, true, state.random);
 	};
@@ -136,7 +146,7 @@ bool ParticleResampling::resampleHomogeneous(
 		ParticleGroupOperations{}.mergeFull(merged, partition.core);
 		const int npNew = merged.size(ParticleKind::Positive);
 		const int nnNew = merged.size(ParticleKind::Negative);
-		if (npNew < npOld && nnNew < nnOld) {
+		if (changingWeight || (npNew < npOld && nnNew < nnOld)) {
 			sX = std::move(merged);
 			sX.isResampled = true;
 			return true;
@@ -164,7 +174,7 @@ bool ParticleResampling::resampleHomogeneous(
 	// save_particles(S_x, ptr_S_x_new);
 
 	// Replace the original particles by new sampled particles
-	if ((npNew < npOld) && (nnNew < nnOld)) {
+	if (changingWeight || (npNew < npOld && nnNew < nnOld)) {
 		// cout << "Replace by new sampled particles" << endl;
 		sX.clear(ParticleKind::Positive);
 		sX.clear(ParticleKind::Negative);
@@ -353,15 +363,23 @@ void ParticleResampling::synchronizeCoarse(std::vector<NeParticleGroup>& sX) {
 				grid.neffF = selection.fullWeight;
 
 				bool adaptiveSuccess = true;
-				for (auto& group : sX)
-					adaptiveSuccess =
-						ParticleResampling(grid, para, state)
-							.resampleHomogeneous(group, oldSignedWeight,
-												 oldFullWeight) &&
-						adaptiveSuccess;
-				if (adaptiveSuccess &&
-					std::abs(selection.fullWeight - oldFullWeight) > 1e-14)
+				if (grid.neff != oldSignedWeight) {
+					for (auto& group : sX) {
+						if (!group.size(ParticleKind::Positive) &&
+							!group.size(ParticleKind::Negative)) continue;
+						if (!resampleHomogeneous(group, oldSignedWeight, oldFullWeight)) {
+							adaptiveSuccess = false;
+							break;
+						}
+					}
+				}
+				if (adaptiveSuccess && grid.neffF != oldFullWeight)
 					resampleFull(sX, selection.fullWeight, para.nfreq);
+				// Integer sampling can violate a feasible continuous count bound.
+				for (const auto& group : sX)
+					if (group.size(ParticleKind::Full) < group.size(ParticleKind::Positive)
+													  + group.size(ParticleKind::Negative))
+						adaptiveSuccess = false;
 				if (!adaptiveSuccess) {
 					sX = originalGroups;
 					grid.neff = oldSignedWeight;
