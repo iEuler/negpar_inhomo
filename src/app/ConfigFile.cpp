@@ -445,7 +445,7 @@ ConfigFileValues ConfigFile::load(const std::filesystem::path& path) {
 		rejectUnknown(*features, "$.features",
 					  {"weighted_hdp", "weighted_fourier_resampling",
 					   "partial_resampling", "adaptive_effective_weights",
-					   "linearized_coulomb", "delta_m_sampling",
+					   "linearized_coulomb", "delta_m_sampling", "tabulated_source", "include_i2",
 					   "projection_mode", "coulomb_bgk_hybrid"});
 		if (const auto* value =
 				optionalMember(*features, "weighted_hdp", "$.features"))
@@ -479,6 +479,12 @@ ConfigFileValues ConfigFile::load(const std::filesystem::path& path) {
 				readBool(*value, "$.features.delta_m_sampling")
 					? DeltaMMode::Enabled
 					: DeltaMMode::Disabled;
+		if (const auto* value = optionalMember(*features, "tabulated_source", "$.features"))
+			result.parameters.tabulatedSource = readBool(*value, "$.features.tabulated_source");
+		if (const auto* value = optionalMember(*features, "include_i2", "$.features"))
+			result.parameters.includeI2 = readBool(*value, "$.features.include_i2");
+		if (result.parameters.includeI2 && !result.parameters.tabulatedSource)
+			throw std::invalid_argument("include_i2 requires tabulated_source");
 		if (const auto* value =
 				optionalMember(*features, "projection_mode", "$.features")) {
 			const auto mode = readString(*value, "$.features.projection_mode");
@@ -592,6 +598,10 @@ std::string ConfigFile::serialize(const ConfigFileValues& values) {
 				   CollisionCoupling::Linearized);
 	output << ",\n    \"delta_m_sampling\": ";
 	appendBool(output, values.parameters.deltaMMode == DeltaMMode::Enabled);
+	output << ",\n    \"tabulated_source\": ";
+	appendBool(output, values.parameters.tabulatedSource);
+	output << ",\n    \"include_i2\": ";
+	appendBool(output, values.parameters.includeI2);
 	output << ",\n    \"projection_mode\": ";
 	appendEscaped(
 		output, values.parameters.projectionMode == ProjectionMode::FullMicroMacro

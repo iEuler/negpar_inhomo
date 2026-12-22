@@ -108,6 +108,7 @@ add_library(negpar_core STATIC
   src/resampling/EffectiveWeightSelector.cpp
   src/resampling/NegativeParticleCollisions.cpp
   src/resampling/NegativeParticleSampling.cpp
+  src/resampling/TabulatedSource.cpp
   src/resampling/ParticlePartition.cpp
   src/resampling/ParticleResampling.cpp
   src/resampling/ProjectionSampling.cpp
@@ -167,4 +168,15 @@ endif()
 if(NEGPAR_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)
+endif()
+
+add_executable(source_benchmark EXCLUDE_FROM_ALL benchmarks/source_benchmark.cpp)
+target_link_libraries(source_benchmark PRIVATE negpar_core)
+if(COMMAND negpar_copy_fftw_runtime)
+  negpar_copy_fftw_runtime(source_benchmark)
+endif()
+add_executable(source_quadrature EXCLUDE_FROM_ALL benchmarks/source_quadrature.cpp)
+target_link_libraries(source_quadrature PRIVATE negpar_core)
+if(COMMAND negpar_copy_fftw_runtime)
+  negpar_copy_fftw_runtime(source_quadrature)
 endif()

@@ -1,4 +1,5 @@
 #include "NegativeParticleSampling.h"
+#include "TabulatedSource.h"
 
 #include <algorithm>
 #include <cmath>
@@ -249,6 +250,7 @@ void NegativeParticleSampling::sampleDelta(NeParticleGroup& g, NeParticleGroup& 
 	const int np = g.size(positive), nn = g.size(negative);
 	if (np+nn == 0 || g.rhoM == 0 || p.dt == 0 || p.coeffBinaryColl == 0)
 		return;
+	if (p.tabulatedSource) return TabulatedSource::sample(g,out,p,random);
 	if (g.alphaPos == 0 && g.alphaNeg == 0 && g.rMax == 0 && g.tprtM > 0)
 		updateBounds(g,p);
 	if (!(g.rho > 0 && g.tprtM > 0 && g.alphaPos > 0 &&

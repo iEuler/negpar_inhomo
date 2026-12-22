@@ -32,6 +32,7 @@ endif()
 add_executable(negpar_tests EXCLUDE_FROM_ALL
   test_core.cpp
   test_paper.cpp
+  test_section5.cpp
   test_full_particle_fourier.cpp
   test_full_particle_sampling.cpp
   test_initialization.cpp

@@ -106,7 +106,7 @@ void NegativeParticleCollisions::collide(std::vector<NeParticleGroup>& sX) {
 			if (cell.size(ParticleKind::Full) == 0 &&
 				(cell.size(ParticleKind::Positive) || cell.size(ParticleKind::Negative)))
 				throw std::invalid_argument("Standard Coulomb coupling requires a nonempty coarse pool");
-	if (para.deltaMMode == DeltaMMode::Enabled)
+	if (para.deltaMMode == DeltaMMode::Enabled && !para.tabulatedSource)
 		NegativeParticleSampling{}.updateBounds(sX, grid, para);
 	for (int kx = 0; kx < grid.nx; kx++)
 		collideHomogeneous(sX[kx]);
@@ -122,7 +122,7 @@ void NegativeParticleCollisions::collideParallel(
 			if (cell.size(ParticleKind::Full) == 0 &&
 				(cell.size(ParticleKind::Positive) || cell.size(ParticleKind::Negative)))
 				throw std::invalid_argument("Standard Coulomb coupling requires a nonempty coarse pool");
-	if (para.deltaMMode == DeltaMMode::Enabled)
+	if (para.deltaMMode == DeltaMMode::Enabled && !para.tabulatedSource)
 		NegativeParticleSampling{}.updateBounds(sX, grid, para);
 	std::exception_ptr failure;
 #pragma omp parallel for if (para.flagUseOpenMp)
