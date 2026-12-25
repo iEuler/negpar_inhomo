@@ -2,7 +2,7 @@
 // Parent-centered spherical coordinates with polar axis along the parent.
 // Azimuth is averaged analytically, the half-normal in log |Z| numerically.
 #include "TabulatedSource.h"
-#include "NegativeParticleSampling.h"
+#include "PaperSource.h"
 #include "ParticleGroup.h"
 #include "SimulationConfig.h"
 #include "Constants.h"
@@ -38,7 +38,7 @@ void integrate(int nr,int na,double adt) {
     p.dt=adt; p.coeffBinaryColl=1;
     NeParticleGroup g;
     g.rho=g.rhoM=g.tprtM=1;
-    NegativeParticleSampling original;
+    PaperSource original;
     for(int axis=0;axis<2;++axis) {
         const double R=axis==0 ? 2 : 1, sign=axis==0 ? 1 : -1;
         std::vector<double> parent{R,0,0};

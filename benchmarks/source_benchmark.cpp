@@ -1,6 +1,6 @@
 // Section 6.2. Time the source increment only, no F-F or tagged collisions.
 #include "Collisions.h"
-#include "NegativeParticleSampling.h"
+#include "PaperSource.h"
 #include "TabulatedSource.h"
 #include "ParticleGroup.h"
 #include "RandomSampling.h"
@@ -39,7 +39,7 @@ int main() {
     const std::vector<double> vp{2,0,0},vn{0,1,0};
     constexpr int n=512, batches=48;
     NeParticleGroup g;
-    g.rhoM=g.rho=g.tprtM=1;
+    g.rhoF=g.rhoM=g.rho=g.tprtM=1;
     for(int i=0;i<n;++i) {
         g.pushBack(Particle1D3D(vp),ParticleKind::Positive);
         g.pushBack(Particle1D3D(vn),ParticleKind::Negative);
@@ -51,7 +51,7 @@ int main() {
         ParaClass p;
         p.dt=adt;
         p.coeffBinaryColl=1;
-        NegativeParticleSampling sampler;
+        PaperSource sampler;
         const auto before=Clock::now();
         sampler.updateBounds(g,p);
         std::cerr<<"A_dt="<<adt<<" original_bounds_seconds="<<elapsed(before)<<"\n";

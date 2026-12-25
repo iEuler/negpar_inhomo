@@ -1,6 +1,7 @@
 #include "Collisions.h"
 
 #include <cmath>
+#include <stdexcept>
 
 #include "Constants.h"
 #include "Particle.h"
@@ -11,7 +12,10 @@ namespace coulomb {
 
 std::pair<std::vector<double>, std::vector<double>>
 CollisionOperator::collidePair(const std::vector<double>& velocity1,
-							   const std::vector<double>& velocity2) {
+							   const std::vector<double>& velocity2, double backgroundDensity) {
+	if (velocity1.size() != 3 || velocity2.size() != 3 ||
+		!std::isfinite(backgroundDensity) || backgroundDensity < 0.0)
+		throw std::invalid_argument("Invalid collision velocities or background density");
 	const auto& parameters = parametersRef;
 	auto& random = randomContext;
 	std::vector<double> velocity1After(3), velocity2After(3);
@@ -24,7 +28,7 @@ CollisionOperator::collidePair(const std::vector<double>& velocity1,
 
 		const double transverse = std::hypot(relativeVelocity[0], relativeVelocity[1]);
 		const double speed = std::hypot(transverse, relativeVelocity[2]);
-		const double strength = parameters.coeffBinaryColl * parameters.dt;
+		const double strength = backgroundDensity * parameters.coeffBinaryColl * parameters.dt;
 		if (speed == 0.0 || strength == 0.0)
 			return {velocity1, velocity2};
 
@@ -62,7 +66,7 @@ CollisionOperator::collidePair(const std::vector<double>& velocity1,
 }
 
 void CollisionOperator::collideHomogeneous(std::vector<Particle1D3D>& particles,
-										   int particleCount) {
+										   int particleCount, double backgroundDensity) {
 	auto& random = randomContext;
 	const auto permutation =
 		RandomSampling(random).permutation(particleCount, particleCount);
@@ -70,7 +74,7 @@ void CollisionOperator::collideHomogeneous(std::vector<Particle1D3D>& particles,
 		const int first = permutation[2 * pair] - 1;
 		const int second = permutation[2 * pair + 1] - 1;
 		const auto velocities = collidePair(particles[first].velocity(),
-											particles[second].velocity());
+											particles[second].velocity(), backgroundDensity);
 		particles[first].setVelocity(velocities.first);
 		particles[second].setVelocity(velocities.second);
 	}

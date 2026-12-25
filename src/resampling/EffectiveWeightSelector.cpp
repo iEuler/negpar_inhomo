@@ -1,66 +1,59 @@
 #include "EffectiveWeightSelector.h"
-
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 namespace coulomb {
 EffectiveWeightSelection EffectiveWeightSelector::select(
-	double currentSignedWeight, double currentFullWeight, double signedWeightMin,
-	double signedWeightMax, double fullWeightMin, double fullWeightMax,
-	double cpuCostConstant, double cpuCostCollisionCoefficient, double dt,
-	double collisionCoefficient, const std::vector<EffectiveWeightCell>& cells) const {
-	// Draft (27)-(28), in x=1/w_d, y=1/w_s. Keep the legacy config
-	// name, but solve the bounded linear program without curve fitting.
-	const EffectiveWeightSelection old{currentSignedWeight,currentFullWeight};
-	if (!(currentSignedWeight>0 && currentFullWeight>0 &&
-		  signedWeightMin>0 && signedWeightMax>=signedWeightMin &&
-		  fullWeightMin>0 && fullWeightMax>=fullWeightMin)) return old;
-	const double x0=1/currentSignedWeight, y0=1/currentFullWeight;
-	double massD=0, massS=0, ratio=0, lo=1, hi=0;
-	for (const auto& cell : cells) {
-		const double d = currentSignedWeight * cell.signedParticleCount;
-		const double f = currentFullWeight * cell.fullParticleCount;
-		massS += f;
-		if (d<=0) continue;
-		if (!(cell.macroMass>0 && f>0 && cell.omega>=0 && cell.omega<=1))
-			return old;
-		massD += d;
-		ratio=std::max(ratio,d/cell.macroMass);
-		lo=std::min(lo,cell.omega);
-		hi=std::max(hi,cell.omega);
-	}
-	if (massD<=0) return old;
-
-	// Every accuracy line passes through the old point. Only the two
-	// extreme slopes can be active. Avoid division by omega or 1-omega.
-	struct Plane { double a,b,c; }; // a*x+b*y >= c
-	const Plane constraints[]{
-		{1,0,1/signedWeightMax},{-1,0,-1/signedWeightMin},
-		{0,1,1/fullWeightMax},{0,-1,-1/fullWeightMin},{-ratio,1,0},
-		{(1-lo)/x0,lo/y0,1},{(1-hi)/x0,hi/y0,1}};
-	const double costD = massD*(1+cpuCostConstant+
-								cpuCostCollisionCoefficient*dt*collisionCoefficient);
-	double best=std::numeric_limits<double>::infinity();
-	auto answer=old;
-	for (const auto& p:constraints) for (const auto& q:constraints) {
-		const double det=p.a*q.b-q.a*p.b;
-		if (det==0) continue;
-		const double x=(p.c*q.b-q.c*p.b)/det;
-		const double y=(p.a*q.c-q.a*p.c)/det;
-		if (!(x>0 && y>0 && std::isfinite(x) && std::isfinite(y))) continue;
-		bool feasible=true;
-		for (const auto& h:constraints)
-			if (h.a*x+h.b*y < h.c-1e-11*std::max(1.0,std::abs(h.c)))
-				feasible=false;
-		const double cost=costD*x+0.5*massS*y;
-		if (feasible && cost<best) {
-			best=cost;
-			answer={std::clamp(1/x,signedWeightMin,signedWeightMax),
-					std::clamp(1/y,fullWeightMin,fullWeightMax)};
-		}
-	}
-	return answer;
+    double ws, double wf, double wsMin, double wsMax, double wfMin, double wfMax,
+    double gamma0, double gamma1, double dt, double collision,
+    const std::vector<EffectiveWeightCell>& cells) const {
+    const double inputs[] = {ws,wf,wsMin,wsMax,wfMin,wfMax,gamma0,gamma1,dt,collision};
+    for (double value : inputs)
+        if (!std::isfinite(value)) throw std::invalid_argument("Non-finite effective-weight input");
+    if (ws<=0 || wf<=0 || wsMin<=0 || wfMin<=0 || wsMin>wsMax || wfMin>wfMax)
+        throw std::invalid_argument("Invalid effective-weight bounds");
+    if (cells.empty()) return {ws,wf};
+    // x=ws/newSignedWeight, y=wf/newFullWeight. All constraints are linear.
+    struct Constraint { double a,b,c; }; // a*x+b*y >= c
+    std::vector<Constraint> constraints{{1,0,ws/wsMax},{-1,0,-ws/wsMin},
+                                       {0,1,wf/wfMax},{0,-1,-wf/wfMin}};
+    double signedCost=0, fullCost=0;
+    const double alpha=1+std::max(0.0,gamma0)+std::max(0.0,gamma1)*std::max(0.0,dt)*std::max(0.0,collision);
+    for (const auto& cell : cells) {
+        if (!std::isfinite(cell.omega) || !std::isfinite(cell.macroMass) ||
+            cell.macroMass<0 || cell.signedParticleCount<0 || cell.fullParticleCount<0)
+            throw std::invalid_argument("Invalid effective-weight cell");
+        const double nd=cell.signedParticleCount, nf=cell.macroMass/wf;
+        signedCost+=alpha*nd;
+        fullCost+=0.5*nf;
+        constraints.push_back({-nd,nf,0});
+        if (nd>0 && cell.fullParticleCount>0) {
+            const double omega=std::clamp(cell.omega,0.0,1.0);
+            constraints.push_back({1-omega,omega,1});
+        }
+    }
+    double bestX=1, bestY=1, bestCost=std::numeric_limits<double>::infinity();
+    const auto consider=[&](double x,double y) {
+        if (!std::isfinite(x) || !std::isfinite(y) || x<=0 || y<=0) return;
+        for (const auto& c : constraints) {
+            const double lhs=c.a*x+c.b*y;
+            if (lhs+1e-10*std::max({1.0,std::abs(lhs),std::abs(c.c)})<c.c) return;
+        }
+        const double cost=signedCost*x+fullCost*y;
+        if (cost<bestCost) {bestX=x; bestY=y; bestCost=cost;}
+    };
+    consider(1,1);
+    // A bounded two-variable linear program attains its minimum at a vertex.
+    for (std::size_t i=0;i<constraints.size();++i)
+        for (std::size_t j=i+1;j<constraints.size();++j) {
+            const auto& p=constraints[i]; const auto& q=constraints[j];
+            const double determinant=p.a*q.b-q.a*p.b;
+            if (std::abs(determinant)<=1e-14*std::max({1.0,std::abs(p.a*q.b),std::abs(q.a*p.b)})) continue;
+            consider((p.c*q.b-q.c*p.b)/determinant,(p.a*q.c-q.a*p.c)/determinant);
+        }
+    if (!std::isfinite(bestCost)) throw std::runtime_error("Effective-weight constraints infeasible within configured bounds");
+    return {std::clamp(ws/bestX,wsMin,wsMax),std::clamp(wf/bestY,wfMin,wfMax)};
 }
-
 } // namespace coulomb

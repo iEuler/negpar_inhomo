@@ -1,10 +1,12 @@
-#include "NegativeParticleSampling.h"
 #include "TabulatedSource.h"
+#include "NegativeParticleSampling.h"
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "Constants.h"
@@ -25,6 +27,26 @@ using std::pow;
 using std::sin;
 using std::sqrt;
 using std::vector;
+
+SourceSplit NegativeParticleSampling::splitSource(double delta, double cap) {
+	if (!std::isfinite(delta) || !std::isfinite(cap) || cap < 0.0)
+		throw std::runtime_error("Invalid signed-source split");
+	const double bounded = std::clamp(delta, -cap, cap);
+	return {bounded, delta - bounded};
+}
+
+namespace {
+double acceptanceProbability(double target, double envelope, const char* branch) {
+	if (!std::isfinite(target) || !std::isfinite(envelope) || target < 0.0 || envelope < 0.0)
+		throw std::runtime_error(std::string("Invalid signed-source envelope: ") + branch);
+	if (target == 0.0) return 0.0;
+	const double probability = target / envelope;
+	if (!std::isfinite(probability) || probability > 1.0 + 1e-10)
+		throw std::runtime_error(std::string("Signed-source rejection bound exceeded: ") + branch
+			+ ", ratio=" + std::to_string(probability));
+	return std::min(probability, 1.0);
+}
+} // namespace
 
 /* ======================================================================== *\
 		Sample from the source term: the change in Maxwellian due to collisions
@@ -72,8 +94,6 @@ double NegativeParticleSampling::evaluateSource(const std::vector<double>& v0,
 	double u3 = sX.u3M;
 	double tprt = sX.tprtM;
 
-	if (para.coeffBinaryColl == 0 || para.dt == 0)
-		return mode == 0 ? evaluateMaxwellian(v0, sX) : 0.0;
 	double h = 0;
 
 	if (para.methodBinaryColl == BinaryCollisionMethod::TA) {
@@ -83,10 +103,6 @@ double NegativeParticleSampling::evaluateSource(const std::vector<double>& v0,
 			sqrtU += u[k] * u[k];
 		}
 
-		// The integrable singularity is a null set for both continuous
-		// proposals. Use zero increment at exactly coincident velocities.
-		if (sqrtU == 0.0)
-			return mode == 0 ? evaluateMaxwellian(v0, sX) : 0.0;
 		sqrtU = sqrt(sqrtU);
 		double sigma2Delta = para.coeffBinaryColl * para.dt / pow(sqrtU, 3);
 
@@ -168,140 +184,362 @@ double NegativeParticleSampling::evaluateSource(const std::vector<double>& v0,
 	return h;
 }
 
-// Proposal scales for the negative and positive parts in (4.12).
-// The finite search is an efficiency estimate, not a certified bound.
+/**
+  Find the lower/upper bound of delta m (v;v1)
+  for the delta source at v1, find lower/upper bound of delta m(v;v1) in the
+  following form \delta m_n(v;v1) > - alphaNeg * M(v) |v-v1|^2 delta m_p(v;v1)
+  < alphaPos * rho_m \detla m = \delta m_p - \delta m_n, with \delta m_p(m) = 0
+  if |\delta m_p(m)|<(>) alphaNeg * M(v)
+  |\delta m_n(v;v1)| < alphaNeg * M(v)
+  |v-v1|^2 delta m_p(v;v1) < alphaPos * rho_m
+*/
+
 void NegativeParticleSampling::updateBounds(NeParticleGroup& sX,
 											const ParaClass& para) {
-	sX.rMax = 6.0 * sqrt(2 * sX.tprtM);
-	sX.alphaNeg = sX.alphaPos = 0;
-	if (para.coeffBinaryColl == 0 || para.dt == 0)
-		return;
+	double tprt = sX.tprtM;
+	std::vector<double> v1{sqrt(tprt), 0, 0};
 
-	// Search in the rest frame. A transverse drift must not affect
-	// the estimates. Use a unit-density Maxwellian to avoid 0/0.
-	NeParticleGroup rest;
-	rest.rhoM = 1;
-	rest.tprtM = sX.tprtM;
-	const vector<double> origin(3);
-	double c0 = 0, c1 = 0, c2 = 0;
-	for (int j = -20; j <= 100; ++j) {
-		const double r = j <= 0 ? std::ldexp(0.1, j) * sqrt(rest.tprtM)
-								: 0.01 * j * sX.rMax;
-		const vector<double> v{r,0,0};
-		const double ratio = evaluateSource(v, origin, rest, para) /
-							 evaluateMaxwellian(v, rest);
-		sX.alphaNeg = max(sX.alphaNeg, 1.0 - ratio);
-		c0 = max(c0, evaluateSource(v, origin, rest, para, 1));
-		c1 = max(c1, evaluateSource(v, origin, rest, para, 2));
-		c2 = max(c2, evaluateSource(v, origin, rest, para, 3));
+	int nepsIn = 20;
+	vector<double> epsAll(nepsIn + 1);
+	for (int k = 0; k <= nepsIn; k++)
+		epsAll[k] = 0.1 / (1 << k);
+
+	double vrange = 3.0 * sqrt(tprt);
+
+	int nepsOut = 40;
+	int lengthVAll = 2 * nepsIn + 2 * nepsOut;
+
+	vector<double> vAll1(lengthVAll);
+
+	double dv1 = (v1[0] - epsAll[0] + vrange) / nepsOut;
+	double dv2 = (vrange - v1[0] - epsAll[0]) / nepsOut;
+
+	for (int k = 0; k < nepsOut; k++)
+		vAll1[k] = -vrange + (k + 1) * dv1;
+	for (int k = nepsOut; k < (nepsOut + nepsIn); k++)
+		vAll1[k] = v1[0] - epsAll[k - nepsOut + 1];
+	for (int k = nepsOut + nepsIn; k < (nepsOut + 2 * nepsIn); k++)
+		vAll1[k] = v1[0] + epsAll[k - nepsOut - nepsIn + 1];
+	for (int k = nepsOut + 2 * nepsIn; k < lengthVAll; k++)
+		vAll1[k] = vrange - (k - nepsOut - 2 * nepsIn + 1) * dv2;
+
+	vector<double> hh(lengthVAll);
+	vector<double> mm(lengthVAll);
+
+	// Look for lower bound
+
+	std::vector<double> v0{0, 0, 0};
+
+	for (int kv = 0; kv < lengthVAll; kv++) {
+		v0[0] = vAll1[kv];
+		hh[kv] = NegativeParticleSampling{}.evaluateSource(v0, v1, sX, para);
+		mm[kv] = NegativeParticleSampling{}.evaluateMaxwellian(v0, sX);
 	}
-	sX.alphaNeg = max(sX.alphaNeg, 1e-12);
-	sX.alphaPos = max(c0 + 9*c1 + 81*c2, 1e-12 * rest.tprtM);
+
+	// MacroOutput{}.saveMacro<double>(hh, "hh");
+
+	// delta m = h - m
+	vector<double> hhMM(lengthVAll);
+	for (int kv = 0; kv < lengthVAll; kv++)
+		hhMM[kv] = hh[kv] / mm[kv] - 1;
+	double alphaNeg = -*std::min_element(hhMM.begin(), hhMM.end());
+
+	// Look for upper bound
+
+	vector<double> hh0(lengthVAll);
+	vector<double> hh1(lengthVAll);
+	vector<double> hh2(lengthVAll);
+	for (int kv = 0; kv < lengthVAll; kv++) {
+		v0[0] = vAll1[kv];
+
+		hh0[kv] =
+			NegativeParticleSampling{}.evaluateSource(v0, v1, sX, para, 1);
+		hh1[kv] =
+			NegativeParticleSampling{}.evaluateSource(v0, v1, sX, para, 2);
+		hh2[kv] =
+			NegativeParticleSampling{}.evaluateSource(v0, v1, sX, para, 3);
+	}
+
+	double beta = 3.0;
+
+	double alphaPos = *std::max_element(hh0.begin(), hh0.end()) +
+					  *std::max_element(hh1.begin(), hh1.end()) * beta * beta +
+					  *std::max_element(hh2.begin(), hh2.end()) * pow(beta, 4);
+
+	sX.alphaNeg = alphaNeg;
+	sX.alphaPos = alphaPos;
+	sX.rMax = 6.0 * sqrt(2 * tprt);
+
+	// cout << "alpha = ( " << alphaNeg << ", " << alphaPos << ", " << S_x .
+	// rMax << " )" << endl;
 }
 
-void NegativeParticleSampling::updateBounds(std::vector<NeParticleGroup>& groups,
+void NegativeParticleSampling::updateBounds(std::vector<NeParticleGroup>& sX,
 											const NumericGridClass& grid,
 											const ParaClass& para) {
-	// Reuse a proposal scale across cells. Excess ratios produce multiple
-	// offspring below, so accuracy does not depend on the search grid.
-	if (groups.empty()) return;
-	auto& cold = *std::min_element(groups.begin(), groups.end(),
-		[](const auto& a, const auto& b){ return a.tprtM < b.tprtM; });
-	updateBounds(cold, para);
-	for (int i=0; i<grid.nx; ++i) {
-		groups[i].alphaNeg = cold.alphaNeg;
-		groups[i].alphaPos = cold.alphaPos;
-		groups[i].rMax = 6.0 * sqrt(2 * groups[i].tprtM);
+	for (int kx = 0; kx < grid.nx; kx++) {
+		if (!std::isfinite(sX[kx].tprtM) || sX[kx].tprtM <= 0.0)
+			throw std::runtime_error("Invalid Maxwellian temperature in collision bounds, cell " + std::to_string(kx));
+		ParaClass local = para;
+		const double density = para.collisionCoupling == CollisionCoupling::Linearized
+			? sX[kx].rhoM : sX[kx].size(ParticleKind::Full) * grid.neffF / grid.dx;
+		local.coeffBinaryColl *= density;
+		if (local.coeffBinaryColl > 0.0)
+			NegativeParticleSampling::updateBounds(sX[kx], local);
+		else { sX[kx].alphaNeg = 0.0; sX[kx].alphaPos = 0.0; }
+		sX[kx].rMax = 6.0 * sqrt(2 * (sX[kx].tprtM));
 	}
 }
 
-namespace {
-// Bernoulli rejection for ratios <= 1. Stochastic multiplicity for
-// underestimated envelopes preserves the mean instead of clipping it.
-int copies(double mean, RandomContext& random) {
-	if (!(mean >= 0) || mean > std::numeric_limits<int>::max())
-		throw std::overflow_error("Invalid collision-source multiplicity");
-	return RandomSampling(random).stochasticFloor(mean);
+// ========================================================================
+
+struct NegativeParticleSample {
+	std::vector<double> velocity;
+	ParticleKind kind;
+};
+
+/** Sample the bounded signed part of Delta M from a Maxwellian proposal. */
+std::optional<NegativeParticleSample> sampleBoundedSource(NeParticleGroup& sX,
+													 const ParaClass& para,
+													 double neff,
+													 RandomContext& random) {
+	std::vector<double> v0{0.0, 0.0, 0.0};
+
+	double alphaNeg = sX.alphaNeg;
+
+	double rhoF = sX.rhoF;
+
+	int np, nn;
+	np = sX.size(ParticleKind::Positive);
+	nn = sX.size(ParticleKind::Negative);
+	// Counts are available exactly. Cached moments may predate insertion or
+	// merging (or never have been computed by a homogeneous caller).
+	const double rhoP = np * neff;
+	const double rhon = nn * neff;
+
+	int npickup = para.nPickupNeg;
+
+	int nNp = min(npickup, np);
+	int nNn = min(npickup, nn);
+
+	const auto idp = RandomSampling(random).permutation(np, nNp);
+	const auto idn = RandomSampling(random).permutation(nn, nNn);
+
+	v0[0] = RandomSampling(random).normal() * sqrt(sX.tprtM) + sX.u1M;
+	v0[1] = RandomSampling(random).normal() * sqrt(sX.tprtM) + sX.u2M;
+	v0[2] = RandomSampling(random).normal() * sqrt(sX.tprtM) + sX.u3M;
+
+	double m0 = NegativeParticleSampling{}.evaluateMaxwellian(v0, sX);
+
+	double hp = 0, hn = 0;
+
+	auto& sp = sX.list(ParticleKind::Positive);
+	auto& sn = sX.list(ParticleKind::Negative);
+
+	for (int kp = 0; kp < nNp; kp++) {
+		auto& v1 = sp[idp[kp] - 1].velocity();
+		double h0 =
+			NegativeParticleSampling{}.evaluateSource(v0, v1, sX, para) - m0;
+		hp += NegativeParticleSampling::splitSource(h0, alphaNeg * m0).bounded;
+	}
+	for (int kn = 0; kn < nNn; kn++) {
+		auto& v1 = sn[idn[kn] - 1].velocity();
+		double h0 =
+			NegativeParticleSampling{}.evaluateSource(v0, v1, sX, para) - m0;
+		hn += NegativeParticleSampling::splitSource(h0, alphaNeg * m0).bounded;
+	}
+	double h = hp * np / (nNp + 1.0e-15) - hn * nn / (nNn + 1.0e-15);
+	h = h * neff / rhoF;
+	// Each contribution is now in [-alphaNeg*M, +alphaNeg*M]. Both signs
+	// contribute to the absolute bound, including stochastic pickup estimates.
+	double hbar = (rhoP + rhon) / rhoF * m0 * alphaNeg;
+	double r0 = RandomSampling(random).uniform();
+	if (r0 < acceptanceProbability(abs(h), hbar, "bounded")) {
+		return NegativeParticleSample{v0, h > 0 ? ParticleKind::Positive
+												: ParticleKind::Negative};
+	}
+	return std::nullopt;
 }
 
-void emit(NeParticleGroup& output, const vector<double>& v, ParticleKind kind,
-		  double ratio, RandomContext& random) {
-	const int n = copies(ratio, random);
-	for (int i=0; i<n; ++i)
-		output.pushBack(Particle1D3D(0, v, false), kind);
-}
-} // namespace
+// ========================================================================
 
-int NegativeParticleSampling::estimateVirtualCount(const NeParticleGroup& g,
-												   double /*neff*/,
+/**
+  the number of virtual particles sampled from h_+
+  determine the number of virtual particles sampled from \Delta m_+
+  Max_p(j) is the upper bound for h due to source at Sp(idp(j))
+*/
+
+int NegativeParticleSampling::estimateVirtualCount(const NeParticleGroup& sX,
+												   double neff,
 												   RandomContext& random) {
-	const int count = g.size(ParticleKind::Positive) + g.size(ParticleKind::Negative);
-	if (!count || g.alphaPos == 0 || g.rhoM == 0) return 0;
-	// (4.20): particle weight cancels. g.rho already includes 1/dx.
-	return copies(4*pi*g.rMax*g.alphaPos*g.rhoM * count /
-				  (pow(2*pi*g.tprtM, 1.5)*g.rho), random);
+	int np = sX.size(ParticleKind::Positive);
+	int nn = sX.size(ParticleKind::Negative);
+
+	double rhoM = sX.rhoM;
+	double tprtM = sX.tprtM;
+
+	(void)neff;
+	// Use the same collision-background density as the bounded proposal.
+	double rho = sX.rhoF;
+	if (!std::isfinite(rho) || rho <= 0.0)
+		throw std::runtime_error("Invalid signed-source background density");
+	const double count =
+		4.0 * pi * sX.rMax * sX.alphaPos * rhoM /
+		pow(sqrt(2.0 * pi * tprtM), 3) / rho * (np + nn);
+	if (!std::isfinite(count) || count < 0.0 || count >= std::numeric_limits<int>::max())
+		throw std::runtime_error("Invalid signed-source virtual count");
+	return RandomSampling(random).stochasticFloor(count);
 }
 
-void NegativeParticleSampling::sampleDelta(NeParticleGroup& g, NeParticleGroup& out,
-										   const ParaClass& p, double neff,
-										   RandomContext& random) {
-	const auto positive = ParticleKind::Positive;
-	const auto negative = ParticleKind::Negative;
-	const int np = g.size(positive), nn = g.size(negative);
-	if (np+nn == 0 || g.rhoM == 0 || p.dt == 0 || p.coeffBinaryColl == 0)
-		return;
-	if (p.tabulatedSource) return TabulatedSource::sample(g,out,p,random);
-	if (g.alphaPos == 0 && g.alphaNeg == 0 && g.rMax == 0 && g.tprtM > 0)
-		updateBounds(g,p);
-	if (!(g.rho > 0 && g.tprtM > 0 && g.alphaPos > 0 &&
-		  g.alphaNeg > 0 && g.rMax > 0 && p.nPickupNeg > 0))
-		throw std::invalid_argument("Invalid collision-source state or proposal scales");
+// ========================================================================
 
-	RandomSampling rng(random);
-	const double thermal = sqrt(g.tprtM);
-	const double peak = g.rhoM / pow(2*pi*g.tprtM, 1.5);
-	// (4.12), (4.17)-(4.18): the signed difference of two one-sided
-	// losses is bounded by max(np,nn) times the individual bound.
-	const double scale = max(np,nn) * g.alphaNeg;
-	const int losses = copies(scale*g.rhoM/g.rho, random);
-	for (int j=0; j<losses; ++j) {
-		const vector<double> v{g.u1M+thermal*rng.normal(),
-							   g.u2M+thermal*rng.normal(), g.u3M+thermal*rng.normal()};
-		const double m = evaluateMaxwellian(v,g);
-		if (m == 0) continue;
-		auto loss = [&](ParticleKind kind, int count) {
-			if (!count) return 0.0;
-			const int n = min(count,p.nPickupNeg);
-			double sum = 0;
-			for (int index : rng.permutation(count,n)) {
-				const auto& parent = g.list(index-1,kind).velocity();
-				sum += max(0.0, m-evaluateSource(v,parent,g,p));
-			}
-			return sum*count/n;
-		};
-		const double lp = loss(positive,np);
-		const double ln = loss(negative,nn);
-		const double signedLoss = ln-lp;
-		emit(out,v,signedLoss>0 ? positive : negative,abs(signedLoss)/(scale*m),random);
+/**
+  Sample particles from \Delta M, in homogeneous case
+*/
+
+void NegativeParticleSampling::sampleDelta(NeParticleGroup& sX,
+										   NeParticleGroup& sXNew,
+										   const ParaClass& para, double neff,
+										   RandomContext& random) {
+	if (para.tabulatedSource) return TabulatedSource::sample(sX, sXNew, para, random);
+	// Sample particles from Delta m
+	double alphaNeg = sX.alphaNeg;
+	double alphaPos = sX.alphaPos;
+	double rMax = sX.rMax;
+
+	int np = sX.size(ParticleKind::Positive);
+	int nn = sX.size(ParticleKind::Negative);
+
+	auto& sp = sX.list(ParticleKind::Positive);
+	auto& sn = sX.list(ParticleKind::Negative);
+
+	double rhoF = sX.rhoF;
+	double rhoM = sX.rhoM;
+	double tprtM = sX.tprtM;
+	double maxm = rhoM / pow(sqrt(2.0 * pi * tprtM), 3);
+	if (np + nn == 0) return;
+	if (!std::isfinite(rhoF) || rhoF <= 0.0 || !std::isfinite(rhoM) || rhoM <= 0.0 ||
+		!std::isfinite(tprtM) || tprtM <= 0.0 || neff <= 0.0 || para.nPickupNeg < 1 ||
+		!std::isfinite(alphaNeg) || alphaNeg < 0.0 || !std::isfinite(alphaPos) || alphaPos <= 0.0)
+		throw std::runtime_error("Invalid signed-source sampling state");
+
+	// Sample the bounded signed part. Use the same envelope in the virtual
+	// count and acceptance probability so their product recovers its target.
+
+	double nnegF = (np + nn) * alphaNeg * rhoM / rhoF;
+	if (!std::isfinite(nnegF) || nnegF >= std::numeric_limits<int>::max())
+		throw std::runtime_error("Invalid bounded-source virtual count");
+	int nneg = RandomSampling(random).stochasticFloor(
+		nnegF); // Number of virtual particles
+
+	// Particle1D3D * Sp_new = S_x_new . list('p');
+	// Particle1D3D * Sn_new = S_x_new . list('n');
+
+	Particle1D3D sOne;
+
+	for (int kneg = 0; kneg < nneg; kneg++) {
+		const auto sample = sampleBoundedSource(sX, para, neff, random);
+		if (sample) {
+			sOne.setVelocity(sample->velocity);
+			sXNew.pushBack(sOne, sample->kind);
+		}
 	}
 
-	// (4.19)-(4.21): choose uniformly among all signed parents,
-	// propose a uniform radius and solid angle, keep the parent sign.
-	const int gains = estimateVirtualCount(g,neff,random);
-	for (int j=0; j<gains; ++j) {
-		const int index = static_cast<int>((np+nn)*rng.uniform());
-		const auto kind = index<np ? positive : negative;
-		const auto& parent = g.list(index<np ? index : index-np,kind).velocity();
-		const double r = g.rMax*rng.uniform();
-		const double z = 2*rng.uniform()-1;
-		const double xy = r*sqrt(1-z*z);
-		const double phi = 2*pi*rng.uniform();
-		const vector<double> v{parent[0]+xy*cos(phi),parent[1]+xy*sin(phi),parent[2]+r*z};
-		const double m = evaluateMaxwellian(v,g);
-		if (rng.uniform() >= m/peak) continue;
-		const double gain = max(0.0,evaluateSource(v,parent,g,p)-m);
-		if (gain > 0)
-			emit(out,v,kind,r*r*gain/(g.alphaPos*m),random);
+	// cout << "negpart " << COUNT_MYRAND << endl;
+
+	int npos = NegativeParticleSampling::estimateVirtualCount(sX, neff, random);
+
+	// cout << "Npos = " << Npos << endl;
+
+	double rateP = ((double)np) / (np + nn);
+
+	// int kk_test = 418;
+	// cout << Npos << ' ' << rate_P << ' ' << COUNT_MYRAND << endl;
+	for (int kpos = 0; kpos < npos; kpos++) {
+		double rrr = RandomSampling(random).uniform();
+
+		/*
+		if (FLAG_CHECK == 1) {
+		  if (kpos == 52) {
+			cout << COUNT_MYRAND << endl;
+			cout << rrr << ' ' << rate_P << endl;
+			// std::exit(0);
+		  }
+		}
+					*/
+
+		if (rrr < rateP) {
+			// Sample positve particles
+			// choose the source particle
+			int kp = (int)(np * RandomSampling(random).uniform());
+			auto& v1 = sp[kp].velocity();
+			// cout << v1[0] << ' '<< v1[1] << ' '<< v1[2] << endl;
+			// sample a particle from the nearby
+			double r1 = RandomSampling(random).uniform() * rMax;
+			double costheta = 2.0 * RandomSampling(random).uniform() - 1.0;
+			double sintheta = sqrt(1.0 - costheta * costheta);
+			double phi = RandomSampling(random).uniform() * pi * 2.0;
+			std::vector<double> v0{v1[0] + r1 * sintheta * cos(phi),
+								   v1[1] + r1 * sintheta * sin(phi),
+								   v1[2] + r1 * costheta};
+
+			double m0 = NegativeParticleSampling{}.evaluateMaxwellian(v0, sX);
+
+			// if (kpos == kk_test) cout << "test " << COUNT_MYRAND <<' '<<
+			// v0[0] << '
+			// '<< v0[1] << ' '<< v0[2] << ' ' << M0 << endl;
+
+			if (RandomSampling(random).uniform() < acceptanceProbability(m0, maxm, "Maxwellian")) {
+				double h0 =
+					NegativeParticleSampling{}.evaluateSource(v0, v1, sX, para);
+				double hbar0 = NegativeParticleSampling::splitSource(h0 - m0, alphaNeg * m0).remainder;
+				if (hbar0 != 0.0) {
+					// check v0 is in the pos zone
+					double r2h0 = r1 * r1 * abs(hbar0);
+					double rr = RandomSampling(random).uniform();
+					if (rr < acceptanceProbability(r2h0, alphaPos * m0, "remainder")) {
+						// accept the virtual particle v0 with suitable rate
+						sOne.setVelocity(v0);
+						sXNew.pushBack(sOne, hbar0 > 0 ? ParticleKind::Positive : ParticleKind::Negative);
+						// cout << "pos " <<  COUNT_MYRAND << ' ' << kpos <<
+						// endl; cout << v0[0] << ' '<< v0[1] << ' '<< v0[2] <<
+						// endl;
+					}
+				}
+			}
+		} else {
+			// Sample negative particles
+			// choose the source particle
+			int kn = (int)(nn * RandomSampling(random).uniform());
+			auto& v1 = sn[kn].velocity();
+			// sample a particle from the nearby
+			double r1 = RandomSampling(random).uniform() * rMax;
+			double costheta = 2.0 * RandomSampling(random).uniform() - 1.0;
+			double sintheta = sqrt(1.0 - costheta * costheta);
+			double phi = RandomSampling(random).uniform() * pi * 2.0;
+			std::vector<double> v0{v1[0] + r1 * sintheta * cos(phi),
+								   v1[1] + r1 * sintheta * sin(phi),
+								   v1[2] + r1 * costheta};
+
+			double m0 = NegativeParticleSampling{}.evaluateMaxwellian(v0, sX);
+
+			rrr = RandomSampling(random).uniform();
+			if (rrr < acceptanceProbability(m0, maxm, "Maxwellian")) {
+				double h0 =
+					NegativeParticleSampling{}.evaluateSource(v0, v1, sX, para);
+				double hbar0 = NegativeParticleSampling::splitSource(h0 - m0, alphaNeg * m0).remainder;
+				if (hbar0 != 0.0) {
+					// check v0 is in the pos zone
+					double r2h0 = r1 * r1 * abs(hbar0);
+					double rr = RandomSampling(random).uniform();
+					if (rr < acceptanceProbability(r2h0, alphaPos * m0, "remainder")) {
+						// accept the virtual particle v0 with suitable rate
+						sOne.setVelocity(v0);
+						sXNew.pushBack(sOne, hbar0 > 0 ? ParticleKind::Negative : ParticleKind::Positive);
+					}
+				}
+			}
+		}
 	}
 }
 

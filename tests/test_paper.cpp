@@ -4,7 +4,7 @@
 #include "Constants.h"
 #include "Collisions.h"
 #include "Grid.h"
-#include "NegativeParticleSampling.h"
+#include "PaperSource.h"
 #include "NegativeParticleCollisions.h"
 #include "ParticleGroup.h"
 #include "RandomContext.h"
@@ -40,14 +40,14 @@ TEST_CASE("Paper 1 (4.20) uses cell density, independent of particle mass", "[pa
     for (int i=0; i<300; ++i) g.pushBack(Particle1D3D{},ParticleKind::Positive);
     RandomContext rng;
     rng.reseed(11);
-    const int count=NegativeParticleSampling{}.estimateVirtualCount(g,0.0001,rng);
+    const int count=PaperSource{}.estimateVirtualCount(g,0.0001,rng);
     CHECK(std::abs(count-300*4*pi/std::pow(2*pi,1.5)/1.5)<1);
 }
 
 TEST_CASE("Paper 1 source reproduces radial gain and loss for either sign", "[paper]") {
     ParaClass p;
     p.nPickupNeg=1;
-    NegativeParticleSampling sampler;
+    PaperSource sampler;
     RandomContext rng;
     rng.reseed(98);
     for (auto kind : {ParticleKind::Positive, ParticleKind::Negative}) {
@@ -95,7 +95,7 @@ TEST_CASE("Zero collision strength is an identity", "[paper]") {
     p.coeffBinaryColl=0;
     NeParticleGroup g;
     g.rhoM=g.rho=g.tprtM=1;
-    NegativeParticleSampling s;
+    PaperSource s;
     CHECK(s.evaluateSource({0,0,0},{1,0,0},g,p)==s.evaluateMaxwellian({0,0,0},g));
 }
 
@@ -116,7 +116,7 @@ TEST_CASE("Signed source agrees with independent direct TA increments (draft 6.2
     ParaClass p;
     p.nPickupNeg=1;
     p.dt=0.005;
-    NegativeParticleSampling sampler;
+    PaperSource sampler;
     sampler.updateBounds(g,p);
     RandomContext direct,source;
     direct.reseed(15391);

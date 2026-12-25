@@ -121,7 +121,8 @@ void SimulationSteps::advancePic(std::vector<NeParticleGroup>& sX) {
 	if (para.collisionType == CollisionType::Coulomb) {
 		for (auto& cell : sX)
 			CollisionOperator(para, state.random).collideHomogeneous(
-				cell.list(ParticleKind::Full), cell.size(ParticleKind::Full));
+				cell.list(ParticleKind::Full), cell.size(ParticleKind::Full),
+				cell.size(ParticleKind::Full) * grid.neffF / grid.dx);
 	}
 	if (para.collisionType == CollisionType::BGK ||
 		(para.collisionType == CollisionType::Coulomb && para.coulombBgkHybrid)) {
@@ -148,6 +149,8 @@ void SimulationSteps::advancePic(std::vector<NeParticleGroup>& sX) {
 	state.t0Advection = clock();
 	Advection(grid, state).advance(sX, ParticleKind::Full);
 	state.t1Advection = clock();
+	state.t0Resampling = state.t1Advection;
+	state.t1Resampling = state.t1Advection;
 
 	cout << "Np = "
 		 << Diagnostics(grid).particleCount(sX, grid.nx, ParticleKind::Positive)

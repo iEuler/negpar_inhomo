@@ -50,7 +50,7 @@ TEST_CASE("Section 5 handles a comoving parent, drift and sign reversal","[secti
     for(int i=0;i<2;++i) {
         rng.reseed(123);
         NeParticleGroup g;
-        g.rho=g.rhoM=1;
+        g.rhoF=g.rho=g.rhoM=1;
         g.tprtM=0.7;
         g.u1M=1;g.u2M=-2;
         for(int j=0;j<20000;++j)
@@ -81,7 +81,7 @@ TEST_CASE("Section 5 stationary source matches an independent radial integral","
     RandomContext rng;
     rng.reseed(556);
     NeParticleGroup g,out;
-    g.rho=g.rhoM=g.tprtM=1;
+    g.rhoF=g.rho=g.rhoM=g.tprtM=1;
     const double tau=2*p.dt*p.coeffBinaryColl;
     double gain=0,loss=0;
     for(int j=0;j<20000;++j) {
@@ -125,7 +125,7 @@ TEST_CASE("I2 sign and normalization for moving parents of both signs", "[sectio
             }
         }
         NeParticleGroup g,out;
-        g.rho=g.rhoM=g.tprtM=1;
+        g.rhoF=g.rho=g.rhoM=g.tprtM=1;
         for(int i=0;i<1000;++i)
             g.pushBack(Particle1D3D(std::vector<double>{R,0,0}),ParticleKind::Positive);
         for(int i=0;i<400;++i) NegativeParticleSampling{}.sampleDelta(g,out,p,0.001,rng);

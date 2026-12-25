@@ -25,6 +25,7 @@ class EffectiveWeightSelector {
 		double cpuCostCollisionCoefficient, double dt,
 		double collisionCoefficient,
 		const std::vector<EffectiveWeightCell>& cells) const;
+
 };
 
 } // namespace coulomb

@@ -144,10 +144,10 @@ void TabulatedSource::sample(const NeParticleGroup& g,NeParticleGroup& out,
     const double tau=2*p.coeffBinaryColl*p.dt;
     if(tau==0 || g.rhoM==0) return;
     const double T=g.tprtM;
-    if(!(T>0 && g.rho>0 && g.rhoM>0 && tau>0))
+    if(!(T>0 && g.rhoF>0 && g.rhoM>0 && tau>0))
         throw std::domain_error("Invalid Section 5 cell state");
     RandomSampling rng(context);
-    const double scale=std::cbrt(tau), density=g.rhoM/g.rho;
+    const double scale=std::cbrt(tau), density=g.rhoM/g.rhoF;
     const double pref0=density*bound0*scale*scale/T;
     const double pref1=density*bound1*tau/(2*T);
     const double pref2=p.includeI2 ? density*bound2*tau*tau/(4*T*T*T) : 0.0;
