@@ -1,3 +1,4 @@
+#include "TabulatedSource.h"
 #include "NegativeParticleSampling.h"
 
 #include <algorithm>
@@ -400,6 +401,7 @@ void NegativeParticleSampling::sampleDelta(NeParticleGroup& sX,
 										   NeParticleGroup& sXNew,
 										   const ParaClass& para, double neff,
 										   RandomContext& random) {
+	if (para.tabulatedSource) return TabulatedSource::sample(sX, sXNew, para, random);
 	// Sample particles from Delta m
 	double alphaNeg = sX.alphaNeg;
 	double alphaPos = sX.alphaPos;

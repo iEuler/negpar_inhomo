@@ -29,6 +29,8 @@ class ParaClass {
 	bool partialResampling;
 	bool conserveWeightedMoments;
 	bool coulombBgkHybrid;
+	bool tabulatedSource{false};
+	bool includeI2{false};
 	double partialResamplingCutoff;
 	double signedWeightMin, signedWeightMax;
 	double fullWeightMin, fullWeightMax;

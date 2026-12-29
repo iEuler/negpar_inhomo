@@ -26,43 +26,33 @@ CollisionOperator::collidePair(const std::vector<double>& velocity1,
 			relativeVelocity[component] =
 				velocity1[component] - velocity2[component];
 
-		double relativeSpeed = 0.0;
-		for (int component = 0; component < 3; ++component)
-			relativeSpeed +=
-				relativeVelocity[component] * relativeVelocity[component];
-		relativeSpeed = std::sqrt(relativeSpeed);
-		if (relativeSpeed == 0.0 || backgroundDensity == 0.0 || parameters.coeffBinaryColl == 0.0)
+		const double transverse = std::hypot(relativeVelocity[0], relativeVelocity[1]);
+		const double speed = std::hypot(transverse, relativeVelocity[2]);
+		const double strength = backgroundDensity * parameters.coeffBinaryColl * parameters.dt;
+		if (speed == 0.0 || strength == 0.0)
 			return {velocity1, velocity2};
 
-		const double variance = backgroundDensity * parameters.coeffBinaryColl * parameters.dt /
-								(relativeSpeed * relativeSpeed * relativeSpeed);
-		const double delta =
-			std::sqrt(variance) * RandomSampling(random).normal();
+		// TA: tan(theta/2) has variance A dt / |u|^3. Evaluate the
+		// double-angle formula with a reciprocal for large deflections.
+		const double delta = RandomSampling(random).normal() *
+							 std::sqrt(strength) / speed / std::sqrt(speed);
 		const double phi = 2.0 * pi * RandomSampling(random).uniform();
-		const double sine = 2.0 * delta / (1.0 + delta * delta);
-		const double cosine = 1.0 - 2.0 * delta * delta / (1.0 + delta * delta);
+		const bool large = std::abs(delta) > 1.0;
+		const double t = large ? 1.0 / delta : delta;
+		const double sine = 2.0 * t / (1.0 + t*t);
+		const double oneMinusCos = 2.0 * (large ? 1.0 : t*t) / (1.0 + t*t);
 
-		const double perpendicularSpeed =
-			std::sqrt(relativeVelocity[0] * relativeVelocity[0] +
-					  relativeVelocity[1] * relativeVelocity[1]);
-		if (perpendicularSpeed <= 1e-14 * relativeSpeed) {
-			velocityChange[0] = relativeSpeed * sine * std::cos(phi);
-			velocityChange[1] = relativeSpeed * sine * std::sin(phi);
-			velocityChange[2] = -relativeVelocity[2] * (1.0 - cosine);
-		} else {
-		velocityChange[0] = (relativeVelocity[0] / perpendicularSpeed) *
-								relativeVelocity[2] * sine * std::cos(phi) -
-							(relativeVelocity[1] / perpendicularSpeed) *
-								relativeSpeed * sine * std::sin(phi) -
-							relativeVelocity[0] * (1.0 - cosine);
-		velocityChange[1] = (relativeVelocity[1] / perpendicularSpeed) *
-								relativeVelocity[2] * sine * std::cos(phi) +
-							(relativeVelocity[0] / perpendicularSpeed) *
-								relativeSpeed * sine * std::sin(phi) -
-							relativeVelocity[1] * (1.0 - cosine);
-		velocityChange[2] = -perpendicularSpeed * sine * std::cos(phi) -
-							relativeVelocity[2] * (1.0 - cosine);
-		}
+		// The axial case admits any azimuthal origin. Keep the two
+		// perpendicular basis vectors at length |u| even at the poles.
+		const double x = transverse == 0 ? 1.0 : relativeVelocity[0] / transverse;
+		const double y = transverse == 0 ? 0.0 : relativeVelocity[1] / transverse;
+		const double a = sine * std::cos(phi);
+		const double b = sine * std::sin(phi);
+		velocityChange[0] = x * relativeVelocity[2] * a - y * speed * b -
+							relativeVelocity[0] * oneMinusCos;
+		velocityChange[1] = y * relativeVelocity[2] * a + x * speed * b -
+							relativeVelocity[1] * oneMinusCos;
+		velocityChange[2] = -transverse * a - relativeVelocity[2] * oneMinusCos;
 
 		for (int component = 0; component < 3; ++component) {
 			velocity1After[component] =

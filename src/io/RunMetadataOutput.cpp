@@ -61,6 +61,8 @@ void RunMetadataOutput::saveParameters(const ParaClass& parameters,
 		 << '\n'
 		 << "deltaMMode "
 		 << SimulationTypes{}.deltaMModeName(parameters.deltaMMode) << '\n'
+		 << "tabulatedSource " << (parameters.tabulatedSource ? "true" : "false") << '\n'
+		 << "includeI2 " << (parameters.includeI2 ? "true" : "false") << '\n'
 		 << "weightedFourierResampling "
 		 << (parameters.weightedFourierResampling ? "true" : "false") << '\n'
 		 << "partialResampling "

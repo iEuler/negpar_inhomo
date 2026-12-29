@@ -28,6 +28,7 @@ double WeightedFourierCoupling::optimalWeight(
 	const std::complex<double>& negativeCoefficient,
 	double fullEffectiveWeight, double signedEffectiveWeight,
 	int fullParticleCount, int positiveParticleCount, int negativeParticleCount) {
+	if (fullParticleCount == 0) return 0.0;
 	const double fullVariance =
 		particleVariance(fullCoefficient, fullEffectiveWeight, fullParticleCount);
 	const double signedVariance =
@@ -36,7 +37,7 @@ double WeightedFourierCoupling::optimalWeight(
 		particleVariance(negativeCoefficient, signedEffectiveWeight,
 						 negativeParticleCount);
 	const double denominator = fullVariance + signedVariance;
-	if (!(denominator > 1e-12) || !std::isfinite(denominator))
+	if (!(denominator > 0.0) || !std::isfinite(denominator))
 		return 0.0;
 	return std::clamp(signedVariance / denominator, 0.0, 1.0);
 }

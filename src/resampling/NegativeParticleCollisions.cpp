@@ -24,12 +24,6 @@ void NegativeParticleCollisions::collideWithFull(NeParticleGroup& groups) {
 	const int fullCount = groups.size(ParticleKind::Full);
 	const int positiveCount = groups.size(ParticleKind::Positive);
 	const int negativeCount = groups.size(ParticleKind::Negative);
-	if (fullCount < positiveCount + negativeCount) {
-		std::cout << "Too few F particles." << std::endl;
-		std::cout << "(" << positiveCount << ", " << negativeCount << ", "
-				  << fullCount << ") " << std::endl;
-	}
-
 	auto& positive = groups.list(ParticleKind::Positive);
 	auto& negative = groups.list(ParticleKind::Negative);
 	auto& full = groups.list(ParticleKind::Full);
@@ -61,8 +55,17 @@ void NegativeParticleCollisions::collideWithFull(NeParticleGroup& groups) {
 		return;
 	}
 
-	const auto permutation = RandomSampling(random).permutation(
-		fullCount, positiveCount + negativeCount);
+	// Keep distinct partners when possible. A fresh random permutation
+	// per batch preserves the empirical partner law in undersupplied cells.
+	if (positiveCount + negativeCount > 0 && fullCount == 0)
+		throw std::invalid_argument("Standard Coulomb coupling requires a nonempty coarse pool");
+	std::vector<int> permutation;
+	const int required = positiveCount + negativeCount;
+	while (static_cast<int>(permutation.size()) < required) {
+		const int left = required - static_cast<int>(permutation.size());
+		const auto batch = RandomSampling(random).permutation(fullCount, std::min(fullCount,left));
+		permutation.insert(permutation.end(), batch.begin(), batch.end());
+	}
 	for (int index = 0; index < positiveCount; ++index) {
 		const int fullIndex = permutation[index] - 1;
 		const auto velocities =
@@ -88,7 +91,7 @@ void NegativeParticleCollisions::collideHomogeneous(NeParticleGroup& sX) {
 	ParaClass sourceParameters = para;
 	sourceParameters.coeffBinaryColl *= sourceDensity;
 
-	if (para.deltaMMode == DeltaMMode::Enabled && density > 0.0 &&
+	if (para.deltaMMode == DeltaMMode::Enabled && sourceDensity > 0.0 &&
 		sourceParameters.coeffBinaryColl > 0.0 &&
 		(sX.size(ParticleKind::Positive) + sX.size(ParticleKind::Negative)) > 0)
 		NegativeParticleSampling{}.sampleDelta(sX, sXNew, sourceParameters, neff, random);
@@ -105,7 +108,14 @@ void NegativeParticleCollisions::collideHomogeneous(NeParticleGroup& sX) {
 void NegativeParticleCollisions::collide(std::vector<NeParticleGroup>& sX) {
 	const auto& grid = gridRef;
 	const auto& para = parametersRef;
-	NegativeParticleSampling{}.updateBounds(sX, grid, para);
+	if (para.coeffBinaryColl == 0 || para.dt == 0) return;
+	if (para.collisionCoupling == CollisionCoupling::Standard)
+		for (const auto& cell : sX)
+			if (cell.size(ParticleKind::Full) == 0 &&
+				(cell.size(ParticleKind::Positive) || cell.size(ParticleKind::Negative)))
+				throw std::invalid_argument("Standard Coulomb coupling requires a nonempty coarse pool");
+	if (para.deltaMMode == DeltaMMode::Enabled && !para.tabulatedSource)
+		NegativeParticleSampling{}.updateBounds(sX, grid, para);
 	for (int kx = 0; kx < grid.nx; kx++)
 		collideHomogeneous(sX[kx]);
 }
@@ -114,23 +124,23 @@ void NegativeParticleCollisions::collideParallel(
 	std::vector<NeParticleGroup>& sX) {
 	const auto& grid = gridRef;
 	const auto& para = parametersRef;
-	// Report violated coupling constraints before entering OpenMP, where an
-	// exception would terminate the process instead of reaching main's handler.
+	if (para.coeffBinaryColl == 0 || para.dt == 0) return;
 	if (para.collisionCoupling == CollisionCoupling::Standard)
-		for (int cell = 0; cell < grid.nx; ++cell)
-			if (sX[cell].size(ParticleKind::Full) <
-				sX[cell].size(ParticleKind::Positive) + sX[cell].size(ParticleKind::Negative))
-				throw std::runtime_error("Collision background too small in cell " + std::to_string(cell));
-	NegativeParticleSampling{}.updateBounds(sX, grid, para);
+		for (const auto& cell : sX)
+			if (cell.size(ParticleKind::Full) == 0 &&
+				(cell.size(ParticleKind::Positive) || cell.size(ParticleKind::Negative)))
+				throw std::invalid_argument("Standard Coulomb coupling requires a nonempty coarse pool");
+	if (para.deltaMMode == DeltaMMode::Enabled && !para.tabulatedSource)
+		NegativeParticleSampling{}.updateBounds(sX, grid, para);
 	std::exception_ptr failure;
-#pragma omp parallel if (para.flagUseOpenMp)
-	{
-#pragma omp for
-		for (int kx = 0; kx < grid.nx; kx++) {
-			try { collideHomogeneous(sX[kx]); }
-			catch (...) {
+#pragma omp parallel for if (para.flagUseOpenMp)
+	for (int kx = 0; kx < grid.nx; kx++) {
+		try {
+			collideHomogeneous(sX[kx]);
+		} catch (...) {
 #pragma omp critical(negpar_collision_failure)
-				{ if (!failure) failure = std::current_exception(); }
+			{
+				if (!failure) failure = std::current_exception();
 			}
 		}
 	}

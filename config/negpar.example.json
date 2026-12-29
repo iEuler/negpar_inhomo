@@ -7,6 +7,7 @@
     "adaptive_effective_weights": false,
     "linearized_coulomb": false,
     "delta_m_sampling": true,
+    "tabulated_source": false,
     "projection_mode": "full_micro_macro",
     "coulomb_bgk_hybrid": false
   },
